@@ -45,8 +45,11 @@ def scarce_split(split: dict[str, np.ndarray], y: pd.Series, frac: float, seed: 
 
 def fit_predict(X: pd.DataFrame, y: pd.Series, split: dict, device: str = "cuda",
                 seed: int = 42, num_boost_round: int = 5000,
-                early_stopping_rounds: int = 200) -> tuple[np.ndarray, dict]:
-    """Same XGBoost recipe as the baseline; returns test predictions and metrics."""
+                early_stopping_rounds: int = 200, return_val: bool = False):
+    """Same XGBoost recipe as the baseline; returns test predictions and metrics.
+
+    With return_val=True, also returns validation predictions (for choosing blend weights).
+    """
     params = {**DEFAULT_PARAMS, "device": device, "seed": seed}
     dtrain = xgb.DMatrix(X.loc[split["train"]], y.loc[split["train"]], enable_categorical=True)
     dval = xgb.DMatrix(X.loc[split["val"]], y.loc[split["val"]], enable_categorical=True)
@@ -57,6 +60,9 @@ def fit_predict(X: pd.DataFrame, y: pd.Series, split: dict, device: str = "cuda"
     res = evaluate(y.loc[split["test"]].values, pred)
     res.update(best_iteration=int(model.best_iteration), n_train=len(split["train"]),
                n_features=int(X.shape[1]))
+    if return_val:
+        val_pred = model.predict(dval, iteration_range=(0, model.best_iteration + 1))
+        return pred, res, val_pred
     return pred, res
 
 

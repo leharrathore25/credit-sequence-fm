@@ -389,3 +389,170 @@ All tables are saved in `results/` (CSV + `ablations.json`) and appear in this v
 nb3 = nbf.v4.new_notebook(); nb3.cells = cells3; nb3.metadata = nb.metadata
 nbf.write(nb3, "notebooks/03_ablations.ipynb")
 print("wrote notebooks/03_ablations.ipynb")
+
+
+# ---------------------------------------------------------------- notebook 04
+cells4 = [
+md("""
+# 04 · Fine-tuning the transformer on default labels
+
+Notebooks 02–03 used the pretrained transformer only as a frozen feature extractor, and its embeddings added nothing to the hand-crafted XGBoost baseline. Here the **whole transformer is trained on the default label** (fine-tuning), with a small classification head on its customer embedding.
+
+Compared on the same test customers, at 1%, 5% and 100% of labels:
+- **XGBoost** on hand-crafted features (baseline),
+- **Fine-tuned transformer, pretrained first** (self-supervised, as in notebook 02),
+- **Same transformer trained from random weights** (no pretraining), to measure what pretraining adds,
+- **Blend**: rank-average of XGBoost and the fine-tuned transformer, weight chosen on validation customers only.
+
+1% and 5% are repeated with 3 label samples. Paired bootstrap 95% intervals for the key differences.
+
+**Settings:** GPU T4 x2, Internet on, same two inputs. Run with **Save Version → Save & Run All**. Expected run time: about 45–60 minutes.
+"""),
+code("""
+!rm -rf credit-sequence-fm && git clone -q https://github.com/leharrathore25/credit-sequence-fm
+import sys; sys.path.insert(0, "credit-sequence-fm/src")
+
+import json, os, time, gc, pickle
+import numpy as np, pandas as pd, matplotlib.pyplot as plt, torch
+from creditfm.data import find_file, load_statements, load_labels, attach_labels, make_split
+from creditfm.features import aggregate_features
+from creditfm.sequences import SequencePreprocessor
+from creditfm.model import ModelConfig, PretrainConfig, pretrain
+from creditfm.metrics import evaluate
+from creditfm.ablations import scarce_split, fit_predict, random_encoder, paired_bootstrap, by_history_length
+from creditfm.finetune import FinetuneConfig, finetune, predict, fit_blend, blend
+os.makedirs("results", exist_ok=True)
+T0 = time.time()
+print("GPU:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none")
+"""),
+md("## 1. Data, features and sequences (same as notebooks 02–03)"),
+code("""
+statements = load_statements(find_file("train.parquet"))
+y = attach_labels(statements, load_labels(find_file("train_labels.csv")))
+split = make_split(y)
+X_hand = aggregate_features(statements).loc[y.index]
+n_statements = X_hand["n_statements"]
+
+prep = SequencePreprocessor().fit(statements, split["train"])
+arrays = prep.transform(statements)
+arrays["cat_cards"] = prep.cat_cardinalities
+del statements; gc.collect()
+assert np.array_equal(arrays["ids"], y.index.values)
+labels = y.values
+pos = lambda ids: np.searchsorted(arrays["ids"], ids)
+with open("results/preprocessor.pkl", "wb") as f:
+    pickle.dump(prep, f)
+print(X_hand.shape, f"{(time.time() - T0) / 60:.1f} min")
+"""),
+md("## 2. Self-supervised pretraining (same settings and seed as notebook 02)"),
+code("""
+model_cfg = ModelConfig(d_model=128, n_layers=4, n_heads=4, d_ff=256, dropout=0.1)
+pre_cfg = PretrainConfig(epochs=10, batch_size=512, lr=1e-3, p_cell=0.15, p_step=0.15)
+encoder, history = pretrain(arrays, pos(split["train"]), pos(split["val"]), model_cfg, pre_cfg, log_every=10_000)
+encoder = encoder.cpu()
+scratch = random_encoder(arrays, model_cfg, device="cpu")
+torch.save({"state_dict": encoder.state_dict(), "config": encoder.config}, "results/encoder_pretrained.pt")
+print(f"done ({(time.time() - T0) / 60:.1f} min)")
+"""),
+md("## 3. XGBoost vs fine-tuned transformer (pretrained vs from scratch) vs blend"),
+code("""
+ft_cfg = FinetuneConfig(max_epochs=10, batch_size=512, lr_encoder=2e-4, lr_head=1e-3, patience=3)
+plan = [(0.01, [0, 1, 2]), (0.05, [0, 1, 2]), (1.0, [0])]
+y_test = y.loc[split["test"]].values
+rows, preds, curves = [], {}, {}
+
+def record(name, frac, seed, p, extra=None):
+    r = evaluate(y_test, p)
+    rows.append({"model": name, "label_frac": frac, "seed": seed, **r, **(extra or {})})
+    preds[(name, frac, seed)] = p
+    print(f"{frac:>5.0%} seed {seed} | {name:26s} | AmEx {r['amex']:.4f}  AUC {r['auc']:.4f}  AP {r['avg_precision']:.4f}")
+
+for frac, seeds in plan:
+    for seed in seeds:
+        s = scarce_split(split, y, frac, seed)
+        y_val = y.loc[s["val"]].values
+        t0 = time.time()
+        p_xgb, _, v_xgb = fit_predict(X_hand, y, s, device="cuda", return_val=True)
+        record("XGBoost (hand-crafted)", frac, seed, p_xgb, {"seconds": round(time.time() - t0)})
+
+        ft = {}
+        for name, enc in [("Transformer, pretrained", encoder), ("Transformer, from scratch", scratch)]:
+            t0 = time.time()
+            print(f"  fine-tuning: {name} ({len(s['train']):,} labelled customers)")
+            m, hist = finetune(enc, arrays, labels, pos(s["train"]), pos(s["val"]),
+                               ft_cfg.__class__(**{**ft_cfg.__dict__, "seed": 42 + seed}), verbose=(frac == 1.0))
+            curves[(name, frac, seed)] = hist
+            p, v = predict(m, arrays, pos(split["test"])), predict(m, arrays, pos(s["val"]))
+            ft[name] = (p, v)
+            record(name, frac, seed, p, {"epochs": len(hist), "seconds": round(time.time() - t0)})
+            if frac == 1.0 and name == "Transformer, pretrained":
+                torch.save({"state_dict": m.state_dict(), "config": encoder.config}, "results/classifier_finetuned.pt")
+            del m; torch.cuda.empty_cache()
+
+        w = fit_blend(y_val, v_xgb, ft["Transformer, pretrained"][1])
+        record("Blend: XGBoost + pretrained", frac, seed, blend(p_xgb, ft["Transformer, pretrained"][0], w),
+               {"blend_weight": w})
+        pd.DataFrame(rows).to_csv("results/finetune_runs.csv", index=False)
+
+runs = pd.DataFrame(rows)
+order = ["XGBoost (hand-crafted)", "Transformer, from scratch", "Transformer, pretrained", "Blend: XGBoost + pretrained"]
+table = runs.groupby(["label_frac", "model"])["amex"].mean().unstack()[order]
+print(table.round(4).to_string())
+print(f"done ({(time.time() - T0) / 60:.1f} min)")
+"""),
+code("""
+fig, ax = plt.subplots(figsize=(7, 4))
+for name in order:
+    ax.plot(table.index, table[name], marker="o", label=name)
+ax.set_xscale("log"); ax.set_xticks(table.index); ax.set_xticklabels([f"{f:.0%}" for f in table.index])
+ax.set_xlabel("share of labelled customers used"); ax.set_ylabel("AmEx metric (test)")
+ax.legend(); ax.grid(alpha=0.3); plt.tight_layout(); plt.savefig("results/finetune.png", dpi=120); plt.show()
+h = pd.DataFrame(curves[("Transformer, pretrained", 1.0, 0)])
+print("Fine-tuning curve, all labels (pretrained):"); print(h.to_string(index=False))
+"""),
+md("## 4. Error ranges (paired bootstrap, 1,000 resamples of the test set)"),
+code("""
+comparisons = [("XGBoost (hand-crafted)", "Transformer, pretrained"),
+               ("Transformer, from scratch", "Transformer, pretrained"),
+               ("XGBoost (hand-crafted)", "Blend: XGBoost + pretrained")]
+boot = []
+for frac, _ in plan:
+    for a, b in comparisons:
+        r = paired_bootstrap(y_test, preds[(a, frac, 0)], preds[(b, frac, 0)], n_boot=1000)
+        boot.append({"label_frac": frac, "A": a, "B": b, **r})
+        print(f"{frac:>5.0%} | {a:26s} -> {b:28s} | {r['diff']:+.4f}  [{r['ci_low']:+.4f}, {r['ci_high']:+.4f}]")
+boot = pd.DataFrame(boot); boot.to_csv("results/finetune_bootstrap.csv", index=False)
+print(f"done ({(time.time() - T0) / 60:.1f} min)")
+"""),
+md("## 5. Short vs long histories (all labels)"),
+code("""
+n_test = n_statements.loc[split["test"]].values
+hist = by_history_length(y_test, {k: preds[(k, 1.0, 0)] for k in order}, n_test)
+hist.to_csv("results/finetune_by_history_length.csv", index=False)
+print(hist.pivot_table(index=["months", "customers"], columns="model", values="amex")[order].round(4).to_string())
+
+np.savez_compressed("results/test_predictions.npz", customer_ID=np.asarray(split["test"]), y=y_test,
+                    **{k.split(" ")[0].lower().strip(",:"): preds[(k, 1.0, 0)] for k in
+                       ["XGBoost (hand-crafted)", "Transformer, pretrained", "Blend: XGBoost + pretrained"]})
+"""),
+code("""
+out = {
+    "amex_mean": {f"{f:.0%}": table.loc[f].round(5).to_dict() for f in table.index},
+    "amex_std": runs.groupby(["label_frac", "model"])["amex"].std().round(5).unstack()
+                    .rename(index=lambda f: f"{f:.0%}").to_dict("index"),
+    "all_labels": runs[runs.label_frac == 1.0].drop(columns=["label_frac", "seed"]).to_dict("records"),
+    "blend_weights": runs.dropna(subset=["blend_weight"])[["label_frac", "seed", "blend_weight"]].to_dict("records"),
+    "bootstrap": boot.to_dict("records"),
+    "by_history_length": hist.to_dict("records"),
+    "finetune_curve_all_labels": curves[("Transformer, pretrained", 1.0, 0)],
+    "total_minutes": round((time.time() - T0) / 60, 1),
+}
+with open("results/finetune.json", "w") as f:
+    json.dump(out, f, indent=2, default=float)
+print(json.dumps(out["amex_mean"], indent=1)); print("total minutes:", out["total_minutes"])
+"""),
+md("## Done\nTables, predictions and the fine-tuned model are saved in `results/` (this version's Output tab)."),
+]
+nb4 = nbf.v4.new_notebook(); nb4.cells = cells4; nb4.metadata = nb.metadata
+nbf.write(nb4, "notebooks/04_finetune.ipynb")
+print("wrote notebooks/04_finetune.ipynb")
