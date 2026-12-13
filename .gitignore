@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+*.egg-info/
+.venv/
+.env
+
+# Data and model outputs stay out of git (competition data cannot be redistributed)
+data/
+*.parquet
+*.csv
+*.feather
+results/
+checkpoints/
+*.pt
+*.pth
