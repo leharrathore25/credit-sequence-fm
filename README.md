@@ -28,8 +28,8 @@ What step 1 showed about the data:
 | Step | What | Status |
 |---|---|---|
 | 1 | Explore the data; train the baseline: XGBoost on hand-crafted summary features | Done |
-| 2 | Pretrain a small transformer on statement sequences with masked-feature modelling (no labels) | Planned |
-| 3 | Extract customer embeddings; compare XGBoost vs. XGBoost + embeddings on the same test customers | Planned |
+| 2 | Pretrain a small transformer on statement sequences with masked-feature modelling (no labels) | Running |
+| 3 | Extract customer embeddings; compare XGBoost vs. XGBoost + embeddings on the same test customers | Running |
 | 4 | Ablations: less labelled data, shorter histories, pretraining vs. none | Planned |
 | 5 | Write-up of results and failure cases | Planned |
 
@@ -54,6 +54,8 @@ src/creditfm/
   features.py    hand-crafted per-customer features (the baseline's input)
   baseline.py    XGBoost training and evaluation
   metrics.py     AmEx metric, AUC, average precision
+  sequences.py   statements -> fixed 13-month sequences (scaling fitted on train only)
+  model.py       transformer encoder, masked-feature pretraining, embedding extraction
 notebooks/       Kaggle notebooks, one per step (built by scripts/build_notebooks.py)
 tests/           tests on synthetic data shaped like the real table
 ```
