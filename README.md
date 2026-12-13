@@ -6,7 +6,7 @@ Banks are moving from hand-built features to *transaction foundation models*: tr
 
 This project tests that idea at small scale on public data, and asks where it helps and where it doesn't.
 
-> **Status:** in progress. Step 1 (data exploration and baseline) is done. Results are added here as each step finishes.
+> **Status:** in progress. Steps 1–3 are done; step 4 (where and why embeddings help) is next.
 
 ## Results so far
 
@@ -15,7 +15,12 @@ Test set: 91,783 customers (20%), the same for every model.
 | Model | AmEx metric | ROC AUC | Avg. precision |
 |---|---|---|---|
 | XGBoost on 1,085 hand-crafted summary features (baseline) | 0.7908 | 0.9615 | 0.8987 |
-| XGBoost + transformer embeddings | coming in step 3 | | |
+| XGBoost on 256 transformer embeddings only (no hand-crafted features) | 0.7698 | 0.9562 | 0.8840 |
+| XGBoost on hand-crafted features + embeddings | 0.7910 | 0.9616 | 0.8991 |
+
+**Reading the result.** Embeddings learned *without any labels* recover about 97% of the baseline's AmEx score on their own (0.770 vs 0.791), so the pretrained transformer has captured most of the credit-relevant signal in the statements. But added to 1,085 strong hand-crafted features they give almost nothing extra (+0.0002 AmEx, +0.0004 average precision), well within what we'd expect from noise. On this data, careful feature engineering already captures what the transformer learns. Step 4 tests the settings where the literature expects embeddings to matter more: few labels, short histories, and no pretraining (a random-weights control).
+
+Pretraining (step 2): 4-layer transformer, 643k parameters, 10 epochs over 321k training customers in 3.7 minutes on a T4 GPU. Held-out reconstruction loss fell from 0.392 after epoch 1 to 0.220 after epoch 10.
 
 What step 1 showed about the data:
 - 458,913 customers and 5,531,451 statements; 25.9% of customers defaulted.
@@ -28,8 +33,8 @@ What step 1 showed about the data:
 | Step | What | Status |
 |---|---|---|
 | 1 | Explore the data; train the baseline: XGBoost on hand-crafted summary features | Done |
-| 2 | Pretrain a small transformer on statement sequences with masked-feature modelling (no labels) | Running |
-| 3 | Extract customer embeddings; compare XGBoost vs. XGBoost + embeddings on the same test customers | Running |
+| 2 | Pretrain a small transformer on statement sequences with masked-feature modelling (no labels) | Done |
+| 3 | Extract customer embeddings; compare XGBoost vs. XGBoost + embeddings on the same test customers | Done |
 | 4 | Ablations: less labelled data, shorter histories, pretraining vs. none | Planned |
 | 5 | Write-up of results and failure cases | Planned |
 
