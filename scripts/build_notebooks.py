@@ -153,7 +153,7 @@ t0 = time.time()
 X_hand = aggregate_features(statements).loc[y.index]
 print(f"{X_hand.shape[1]:,} hand-crafted features ({time.time() - t0:.0f}s)")
 """),
-md("## 3. Sequences\\nPreprocessing statistics (clipping, scaling, category codes) are fitted on **training customers only**."),
+md("## 3. Sequences\n\nPreprocessing statistics (clipping, scaling, category codes) are fitted on **training customers only**."),
 code("""
 t0 = time.time()
 prep = SequencePreprocessor().fit(statements, split["train"])
@@ -167,7 +167,7 @@ print(f"num {arrays['num'].shape}, cat {arrays['cat'].shape} ({time.time() - t0:
 print(f"{len(prep.num_cols)} numeric + {len(prep.cat_cols)} categorical features per month")
 print(f"Real months: {arrays['valid'].mean():.1%} of slots; missing values: {arrays['miss'][arrays['valid']].mean():.1%}")
 """),
-md("## 4. Pretraining (no labels)\\nThe model hides ~15% of observed values and ~15% of whole months, and learns to reconstruct them."),
+md("## 4. Pretraining (no labels)\n\nThe model hides ~15% of observed values and ~15% of whole months, and learns to reconstruct them."),
 code("""
 model_cfg = ModelConfig(d_model=128, n_layers=4, n_heads=4, d_ff=256, dropout=0.1)
 pre_cfg = PretrainConfig(epochs=10, batch_size=512, lr=1e-3, p_cell=0.15, p_step=0.15)
@@ -183,7 +183,7 @@ ax = h.plot(x="epoch", y=["train_loss", "val_loss"], marker="o", figsize=(6, 3.5
 ax.set_ylabel("reconstruction loss"); plt.tight_layout(); plt.savefig("results/pretrain_loss.png", dpi=120); plt.show()
 h
 """),
-md("## 5. Customer embeddings\\nNothing is hidden here: the model reads each full history and returns a 256-number summary."),
+md("## 5. Customer embeddings\n\nNothing is hidden here: the model reads each full history and returns a 256-number summary."),
 code("""
 t0 = time.time()
 emb = extract_embeddings(model, arrays)
@@ -192,7 +192,7 @@ print(f"Embeddings: {X_emb.shape} ({time.time() - t0:.0f}s)")
 np.save("results/embeddings.npy", emb.astype(np.float16))
 del model, arrays; gc.collect(); torch.cuda.empty_cache()
 """),
-md("## 6. The comparison\\nSame XGBoost settings, same train / validation / test customers. Only the input features change."),
+md("## 6. The comparison\n\nSame XGBoost settings, same train / validation / test customers. Only the input features change."),
 code("""
 experiments = {
     "hand-crafted (baseline)": X_hand,
