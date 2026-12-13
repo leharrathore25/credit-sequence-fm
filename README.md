@@ -6,13 +6,28 @@ Banks are moving from hand-built features to *transaction foundation models*: tr
 
 This project tests that idea at small scale on public data, and asks where it helps and where it doesn't.
 
-> **Status:** in progress. Step 1 (data exploration and baseline) is in place. Results will be added here as each step finishes.
+> **Status:** in progress. Step 1 (data exploration and baseline) is done. Results are added here as each step finishes.
+
+## Results so far
+
+Test set: 91,783 customers (20%), the same for every model.
+
+| Model | AmEx metric | ROC AUC | Avg. precision |
+|---|---|---|---|
+| XGBoost on 1,085 hand-crafted summary features (baseline) | 0.7908 | 0.9615 | 0.8987 |
+| XGBoost + transformer embeddings | coming in step 3 | | |
+
+What step 1 showed about the data:
+- 458,913 customers and 5,531,451 statements; 25.9% of customers defaulted.
+- 84% of customers have the full 13 months of history (mean 12.05).
+- Customers with short histories default far more often (roughly 35–45%) than those with 13 months (about 23%), so history length itself carries signal.
+- 17 of 188 features are more than half missing, some over 99%, which the sequence model will need to handle.
 
 ## Plan
 
 | Step | What | Status |
 |---|---|---|
-| 1 | Explore the data; train the baseline: XGBoost on hand-crafted summary features | In progress |
+| 1 | Explore the data; train the baseline: XGBoost on hand-crafted summary features | Done |
 | 2 | Pretrain a small transformer on statement sequences with masked-feature modelling (no labels) | Planned |
 | 3 | Extract customer embeddings; compare XGBoost vs. XGBoost + embeddings on the same test customers | Planned |
 | 4 | Ablations: less labelled data, shorter histories, pretraining vs. none | Planned |
