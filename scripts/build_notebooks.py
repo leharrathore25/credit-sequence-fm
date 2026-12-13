@@ -235,3 +235,157 @@ Next: notebook 03 checks *why*: an untrained transformer as a control, less labe
 nb2 = nbf.v4.new_notebook(); nb2.cells = cells2; nb2.metadata = nb.metadata
 nbf.write(nb2, "notebooks/02_pretrain_and_compare.ipynb")
 print("wrote notebooks/02_pretrain_and_compare.ipynb")
+
+
+# ---------------------------------------------------------------- notebook 03
+cells3 = [
+md("""
+# 03 · When do the pretrained embeddings help?
+
+Notebook 02 found that adding embeddings to the baseline barely changed the score (+0.0002 AmEx) when all labels are available. This notebook tests four things:
+
+1. **Fewer labels.** Keep only 1%, 5% or 25% of labelled customers (for training and early stopping). Pretraining never used labels, so this is where it should matter most. 1% and 5% are repeated with 3 different samples.
+2. **Untrained control.** The same transformer with random weights. If the pretrained embeddings beat these, the pretraining itself is doing the work.
+3. **Short histories.** Results split by how many months of statements a customer has.
+4. **Error ranges.** Paired bootstrap 95% intervals on the test set for the key differences.
+
+The test set (91,783 customers) is always complete and identical to notebooks 01 and 02.
+
+**Settings:** Accelerator GPU T4 x2, Internet on. Same two inputs. Run with **Save Version → Save & Run All** so it finishes on Kaggle's servers. Expected run time: about 60 minutes.
+"""),
+code("""
+!rm -rf credit-sequence-fm && git clone -q https://github.com/leharrathore25/credit-sequence-fm
+import sys; sys.path.insert(0, "credit-sequence-fm/src")
+
+import json, os, time, gc
+import numpy as np, pandas as pd, matplotlib.pyplot as plt, torch
+from creditfm.data import find_file, load_statements, load_labels, attach_labels, make_split
+from creditfm.features import aggregate_features
+from creditfm.sequences import SequencePreprocessor
+from creditfm.model import ModelConfig, PretrainConfig, pretrain, extract_embeddings
+from creditfm.ablations import (scarce_split, fit_predict, random_encoder,
+                                paired_bootstrap, by_history_length)
+os.makedirs("results", exist_ok=True)
+T0 = time.time()
+print("GPU:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none")
+"""),
+md("## 1. Data, features and sequences (same as notebook 02)"),
+code("""
+statements = load_statements(find_file("train.parquet"))
+y = attach_labels(statements, load_labels(find_file("train_labels.csv")))
+split = make_split(y)
+X_hand = aggregate_features(statements).loc[y.index]
+n_statements = X_hand["n_statements"]
+
+prep = SequencePreprocessor().fit(statements, split["train"])
+arrays = prep.transform(statements)
+arrays["cat_cards"] = prep.cat_cardinalities
+del statements; gc.collect()
+assert np.array_equal(arrays["ids"], y.index.values)
+idx = {k: np.searchsorted(arrays["ids"], v) for k, v in split.items()}
+print({k: len(v) for k, v in split.items()}, X_hand.shape, f"{(time.time() - T0) / 60:.1f} min")
+"""),
+md("## 2. Pretrained and untrained embeddings\n\nPretraining uses the same settings and seed as notebook 02. The untrained encoder has the same architecture and random weights."),
+code("""
+model_cfg = ModelConfig(d_model=128, n_layers=4, n_heads=4, d_ff=256, dropout=0.1)
+pre_cfg = PretrainConfig(epochs=10, batch_size=512, lr=1e-3, p_cell=0.15, p_step=0.15)
+model, history = pretrain(arrays, idx["train"], idx["val"], model_cfg, pre_cfg, log_every=10_000)
+torch.save({"state_dict": model.state_dict(), "config": model.config}, "results/encoder.pt")
+
+cols = [f"emb_{i}" for i in range(2 * model_cfg.d_model)]
+X_pre = pd.DataFrame(extract_embeddings(model, arrays), index=y.index, columns=cols)
+X_rand = pd.DataFrame(extract_embeddings(random_encoder(arrays, model_cfg), arrays),
+                      index=y.index, columns=[c.replace("emb", "rnd") for c in cols])
+del model, arrays; gc.collect(); torch.cuda.empty_cache()
+print(f"done ({(time.time() - T0) / 60:.1f} min)")
+"""),
+md("## 3. Label scarcity, with the untrained control\n\nFive feature sets, four label fractions. The same XGBoost recipe as before; only the inputs and the number of labelled customers change."),
+code("""
+feature_sets = {
+    "hand-crafted": X_hand,
+    "pretrained emb": X_pre,
+    "hand + pretrained": pd.concat([X_hand, X_pre], axis=1),
+    "random emb": X_rand,
+    "hand + random": pd.concat([X_hand, X_rand], axis=1),
+}
+plan = [(0.01, [0, 1, 2]), (0.05, [0, 1, 2]), (0.25, [0]), (1.0, [0])]
+rows, preds = [], {}
+for frac, seeds in plan:
+    for seed in seeds:
+        s = scarce_split(split, y, frac, seed)
+        for name, X in feature_sets.items():
+            t0 = time.time()
+            p, r = fit_predict(X, y, s, device="cuda")
+            preds[(name, frac, seed)] = p
+            rows.append({"features": name, "label_frac": frac, "seed": seed, **r,
+                         "seconds": round(time.time() - t0)})
+            print(f"{frac:>5.0%} seed {seed} | {name:18s} | AmEx {r['amex']:.4f} AUC {r['auc']:.4f} "
+                  f"| n_train {r['n_train']:,} | {rows[-1]['seconds']}s")
+        pd.DataFrame(rows).to_csv("results/label_scarcity_runs.csv", index=False)
+runs = pd.DataFrame(rows)
+print(f"done ({(time.time() - T0) / 60:.1f} min)")
+"""),
+code("""
+summary = (runs.groupby(["label_frac", "features"])[["amex", "auc", "avg_precision"]]
+               .agg(["mean", "std"]).round(4))
+summary.to_csv("results/label_scarcity_summary.csv")
+amex = runs.groupby(["label_frac", "features"])["amex"].mean().unstack()[list(feature_sets)]
+print(amex.round(4).to_string())
+
+fig, ax = plt.subplots(figsize=(7, 4))
+for name in feature_sets:
+    ax.plot(amex.index, amex[name], marker="o", label=name)
+ax.set_xscale("log"); ax.set_xticks(amex.index); ax.set_xticklabels([f"{f:.0%}" for f in amex.index])
+ax.set_xlabel("share of labelled customers used"); ax.set_ylabel("AmEx metric (test)")
+ax.set_title("Score vs number of labels"); ax.legend(); ax.grid(alpha=0.3)
+plt.tight_layout(); plt.savefig("results/label_scarcity.png", dpi=120); plt.show()
+"""),
+md("## 4. Error ranges (paired bootstrap, 1,000 resamples of the test set)\n\nEach line: the change in AmEx score from model A to model B, with a 95% interval. An interval that includes 0 means the difference could be chance."),
+code("""
+y_test = y.loc[split["test"]].values
+comparisons = [("hand-crafted", "hand + pretrained"), ("hand-crafted", "hand + random"),
+               ("hand + random", "hand + pretrained"), ("random emb", "pretrained emb")]
+boot = []
+for frac, seeds in plan:
+    for a, b in comparisons:
+        seed = seeds[0]
+        r = paired_bootstrap(y_test, preds[(a, frac, seed)], preds[(b, frac, seed)], n_boot=1000)
+        boot.append({"label_frac": frac, "A": a, "B": b, **r})
+        print(f"{frac:>5.0%} | {a:16s} -> {b:18s} | {r['diff']:+.4f}  [{r['ci_low']:+.4f}, {r['ci_high']:+.4f}]")
+boot = pd.DataFrame(boot); boot.to_csv("results/bootstrap.csv", index=False)
+print(f"done ({(time.time() - T0) / 60:.1f} min)")
+"""),
+md("## 5. Short vs long histories\n\nTest customers grouped by number of monthly statements, for all labels and for 5% of labels."),
+code("""
+n_test = n_statements.loc[split["test"]].values
+hist = []
+for frac in (1.0, 0.05):
+    t = by_history_length(y_test, {k: preds[(k, frac, 0)] for k in
+                                   ["hand-crafted", "hand + pretrained", "pretrained emb"]}, n_test)
+    t.insert(0, "label_frac", frac); hist.append(t)
+hist = pd.concat(hist); hist.to_csv("results/by_history_length.csv", index=False)
+print(hist.pivot_table(index=["label_frac", "months", "customers"], columns="model", values="amex").round(4).to_string())
+"""),
+code("""
+out = {
+    "label_scarcity_amex_mean": {f"{f:.0%}": amex.loc[f].round(5).to_dict() for f in amex.index},
+    "label_scarcity_amex_std": runs.groupby(["label_frac", "features"])["amex"].std().round(5)
+                                   .unstack().rename(index=lambda f: f"{f:.0%}").to_dict("index"),
+    "bootstrap": boot.to_dict("records"),
+    "by_history_length": hist.to_dict("records"),
+    "pretrain_final_val_loss": round(history[-1]["val_loss"], 4),
+    "total_minutes": round((time.time() - T0) / 60, 1),
+}
+with open("results/ablations.json", "w") as f:
+    json.dump(out, f, indent=2, default=float)
+print(json.dumps(out["label_scarcity_amex_mean"], indent=1))
+print("total minutes:", out["total_minutes"])
+"""),
+md("""
+## Done
+All tables are saved in `results/` (CSV + `ablations.json`) and appear in this version's Output tab.
+"""),
+]
+nb3 = nbf.v4.new_notebook(); nb3.cells = cells3; nb3.metadata = nb.metadata
+nbf.write(nb3, "notebooks/03_ablations.ipynb")
+print("wrote notebooks/03_ablations.ipynb")
