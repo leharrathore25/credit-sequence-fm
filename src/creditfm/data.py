@@ -45,6 +45,8 @@ def hex_id_to_int(ids: pd.Series) -> pd.Series:
 def load_statements(path: str) -> pd.DataFrame:
     """Load the statement table and sort it by customer and date."""
     df = pd.read_parquet(path)
+    if not pd.api.types.is_integer_dtype(df[ID_COL]):
+        df[ID_COL] = hex_id_to_int(df[ID_COL].astype(str))
     df[DATE_COL] = pd.to_datetime(df[DATE_COL])
     return df.sort_values([ID_COL, DATE_COL], kind="stable").reset_index(drop=True)
 
@@ -53,7 +55,8 @@ def load_labels(path: str) -> pd.DataFrame:
     """Load train_labels.csv and convert its hex IDs to match the parquet data."""
     labels = pd.read_csv(path)
     if not pd.api.types.is_integer_dtype(labels[ID_COL]):
-        labels[ID_COL] = hex_id_to_int(labels[ID_COL])
+        labels[ID_COL] = hex_id_to_int(labels[ID_COL].astype(str))
+    labels[ID_COL] = labels[ID_COL].astype("int64")
     return labels[[ID_COL, TARGET_COL]]
 
 
@@ -63,11 +66,11 @@ def attach_labels(statements: pd.DataFrame, labels: pd.DataFrame) -> pd.Series:
         y = statements.groupby(ID_COL)[TARGET_COL].last()
     else:
         y = labels.set_index(ID_COL)[TARGET_COL]
-        customers = np.sort(statements[ID_COL].unique())
-        missing = np.setdiff1d(customers, y.index.values)
-        if len(missing):
-            raise ValueError(f"{len(missing)} customers have no label")
-        y = y.loc[customers]
+        customers = pd.Index(np.sort(statements[ID_COL].unique()))
+        missing = (~customers.isin(y.index)).sum()  # hash lookup, fast for any size
+        if missing:
+            raise ValueError(f"{missing} customers have no label")
+        y = y.reindex(customers)
     return y.sort_index().astype(int)
 
 

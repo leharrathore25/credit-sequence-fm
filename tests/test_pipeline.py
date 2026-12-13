@@ -73,3 +73,26 @@ def test_baseline_learns_signal():
     X = aggregate_features(df).loc[y.index]
     model, results = train_xgb(X, y, make_split(y), device="cpu", num_boost_round=200)
     assert results["auc"] > 0.8
+
+
+def test_label_matching_is_fast_at_full_size():
+    import time
+    n = 460_000
+    rng = np.random.default_rng(0)
+    ids = rng.integers(-2**62, 2**62, size=n)
+    statements = pd.DataFrame({"customer_ID": np.repeat(ids, 2)})
+    labels = pd.DataFrame({"customer_ID": ids, "target": rng.integers(0, 2, size=n)})
+    t0 = time.time()
+    y = attach_labels(statements, labels)
+    assert time.time() - t0 < 10
+    assert len(y) == n and y.index.is_monotonic_increasing
+
+
+def test_hex_ids_in_statements_are_converted(tmp_path):
+    from creditfm.data import load_statements
+    hexes = ["a" * 48 + f"{i:016x}" for i in range(5)]
+    df = pd.DataFrame({"customer_ID": hexes, "S_2": "2018-01-01", "P_2": 0.5})
+    df.to_parquet(tmp_path / "t.parquet")
+    out = load_statements(str(tmp_path / "t.parquet"))
+    assert pd.api.types.is_integer_dtype(out["customer_ID"])
+    assert out["customer_ID"].tolist() == list(range(5))
