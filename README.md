@@ -85,7 +85,7 @@ What step 1 showed about the data:
 | 3 | Extract customer embeddings; compare XGBoost vs. XGBoost + embeddings on the same test customers | Done |
 | 4 | Ablations: less labelled data, shorter histories, pretrained vs. random weights, bootstrap intervals | Done |
 | 5 | Fine-tune the encoder on default labels; from-scratch control; blend with XGBoost | Done |
-| 6 | Interactive demo | Planned |
+| 6 | Interactive demo: [`docs/index.html`](docs/index.html), built by `scripts/build_demo.py` from `demo/demo_data.json` (model outputs only) | Done |
 | Ideas | Add the ~925k unlabelled Kaggle test customers to pretraining; larger encoder | — |
 
 ## Data

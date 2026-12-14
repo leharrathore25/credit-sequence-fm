@@ -102,7 +102,7 @@ button:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-o
     <h2>Where the two models disagree</h2>
     <p class="lede">Test customers grouped by XGBoost's risk tenth (rows) and the transformer's (columns). Darker means a higher share defaulted. Off the diagonal, one model sees risk the other misses, which is why blending helps.</p>
     <div class="grid" id="grid"></div>
-    <p class="note">Rows: XGBoost tenth, safest at top. Columns: transformer tenth, safest at left.</p>
+    <p class="note">Rows: XGBoost tenth, safest at top. Columns: transformer tenth, safest at left. Grey cells have fewer than 30 customers; hover a cell for its numbers.</p>
   </div>
   <div>
     <h2>All three models rank risk well</h2>
@@ -190,6 +190,7 @@ function show() {
   draw();
 }
 function setList() { list = sets[$("filter").value]; i = 0; show(); }
+function lively(c) { return c.defaulted && c.traj.length >= 8 && c.blend >= FLAG && Math.min(...c.traj) <= FLAG - 15; }
 $("filter").addEventListener("change", setList);
 $("prev").addEventListener("click", () => { i = (i - 1 + list.length) % list.length; show(); });
 $("next").addEventListener("click", () => { i = (i + 1) % list.length; show(); });
@@ -202,13 +203,13 @@ document.addEventListener("keydown", e => {
 
 const svg = $("traj");
 function draw() {
-  const c = list[i], W = svg.clientWidth || 600, H = 300, L = 40, R = 70, T = 16, Bm = 34;
+  const c = list[i], W = svg.clientWidth || 600, H = 300, L = 40, R = 70, T = 16, Bm = 44;
   const x = m => L + (m - 1) / 12 * (W - L - R), y = v => T + (100 - v) / 100 * (H - T - Bm);
   const pts = c.traj.map((v, k) => [x(k + 1), y(v)]);
   const last = c.traj.length;
   let s = `<rect x="${L}" y="${y(100)}" width="${W - L - R}" height="${y(FLAG) - y(100)}" fill="var(--soft)"/>`;
   for (const v of [0, 25, 50, 75, 100]) s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="13" fill="var(--mute)">${v}</text>`;
-  for (let m = 1; m <= 13; m += (W < 500 ? 3 : 1)) s += `<text x="${x(m)}" y="${H - 12}" text-anchor="middle" font-size="13" fill="var(--mute)">${m}</text>`;
+  for (let m = 1; m <= 13; m += (W < 500 ? 3 : 1)) s += `<text x="${x(m)}" y="${H - 24}" text-anchor="middle" font-size="13" fill="var(--mute)">${m}</text>`;
     s += `<line x1="${L}" x2="${W - R}" y1="${y(FLAG)}" y2="${y(FLAG)}" stroke="var(--acc)" stroke-dasharray="5 4"/><text x="${W - R + 6}" y="${y(FLAG) + 4}" font-size="13" fill="var(--acc)">flag</text>`;
   s += `<polyline points="${pts.map(p => p.join(",")).join(" ")}" fill="none" stroke="var(--ink)" stroke-width="2.5"/>`;
   s += pts.map(([a, b]) => `<circle cx="${a}" cy="${b}" r="4.5" fill="var(--ink)" stroke="var(--bg)" stroke-width="2"/>`).join("");
@@ -217,21 +218,22 @@ function draw() {
   if (Math.abs(ly - lb) < 16) { const mid = (ly + lb) / 2, up = c.xgb >= c.blend; ly = mid + (up ? -8 : 8); lb = mid + (up ? 8 : -8); }
   s += `<circle cx="${fx + 14}" cy="${y(c.xgb)}" r="6" fill="var(--mute)" stroke="var(--bg)" stroke-width="2"/><text x="${fx + 24}" y="${ly + 4}" font-size="13" fill="var(--mute)">XGB</text>`;
   s += `<circle cx="${fx + 14}" cy="${y(c.blend)}" r="6" fill="var(--acc)" stroke="var(--bg)" stroke-width="2"/><text x="${fx + 24}" y="${lb + 4}" font-size="13" fill="var(--acc)">Blend</text>`;
-  s += `<text x="${L}" y="${H - 0}" font-size="13" fill="var(--mute)">month of statements</text>`;
+  s += `<text x="${L}" y="${H - 3}" font-size="13" fill="var(--mute)">month of statements</text>`;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.innerHTML = s;
 }
 const ro = new ResizeObserver(draw); ro.observe(svg);
 
 // disagreement grid
-const G = D.disagreement, maxRate = Math.max(...G.default_rate.flat().filter(v => v != null));
+const G = D.disagreement, maxRate = Math.max(...G.default_rate.flatMap((row, a) => row.filter((v, b) => v != null && G.count[a][b] >= 30)));
 let g = `<div class="h"></div>` + Array.from({length: 10}, (_, j) => `<div class="h">${j + 1}</div>`).join("");
 G.count.forEach((row, a) => {
   g += `<div class="h">${a + 1}</div>`;
   row.forEach((n, b) => {
     const r = G.default_rate[a][b];
     const pct = r == null ? 0 : Math.round(100 * r / maxRate);
-    g += `<div title="XGBoost tenth ${a + 1}, transformer tenth ${b + 1}: ${n.toLocaleString()} customers, ${r == null ? "–" : Math.round(100 * r) + "% defaulted"}" style="background:${n ? `color-mix(in srgb, var(--acc) ${pct}%, var(--bg))` : "transparent"}"></div>`;
+    const fill = !n ? "transparent" : n < 30 ? "var(--line)" : `color-mix(in srgb, var(--acc) ${pct}%, var(--bg))`;
+    g += `<div title="XGBoost tenth ${a + 1}, transformer tenth ${b + 1}: ${n.toLocaleString()} customers${n && r != null ? ", " + Math.round(100 * r) + "% defaulted" : ""}" style="background:${fill}"></div>`;
   });
 });
 $("grid").innerHTML = g;
@@ -247,7 +249,7 @@ const clamp = v => Math.min(100, Math.max(2, v));
 const lo = 0.68, hi = 0.80, pct = v => clamp(100 * (v - lo) / (hi - lo));
 const hb = (name, v, k) => `<div class="hb ${k}"><span>${name}</span><div class="t"><div class="f" style="width:${pct(v)}%"></div></div><b>${f4(v)}</b></div>`;
 $("budget").innerHTML = B.rows.map(r => `<div class="row"><h3>${esc(r.label)}</h3>${hb("XGBoost", r.xgb, "")}${hb("Scratch", r.scratch, "")}${hb("Pretrained", r.pre, "tf")}${hb("Blend", r.blend, "bl")}</div>`).join("") +
-  `<p class="note">Scratch: the same transformer without pretraining. 1% and 5% are averages over 3 label samples.</p>`;
+  `<p class="note">Scratch: the same transformer without pretraining. 1% and 5% are averages over 3 label samples. These figures are from notebook 04; the rest of this page is from a separate re-run with all labels, so its blend score (0.7923) differs slightly from 0.7921 here.</p>`;
 $("hist").innerHTML = ["1-6", "7-12", "13"].filter(g => D.by_history[g]).map(g => [g, D.by_history[g]]).map(([g, r]) => {
   const lo2 = 0.6, hi2 = 0.84, p2 = v => clamp(100 * (v - lo2) / (hi2 - lo2));
   const b2 = (n, v, k) => `<div class="hb ${k}"><span>${n}</span><div class="t"><div class="f" style="width:${p2(v)}%"></div></div><b>${f4(v)}</b></div>`;
@@ -255,6 +257,7 @@ $("hist").innerHTML = ["1-6", "7-12", "13"].filter(g => D.by_history[g]).map(g =
 }).join("") + `<p class="note">Bars start at 0.60.</p>`;
 
 setList();
+i = Math.max(0, list.findIndex(lively)); show();
 }
 </script>
 </body>
