@@ -6,11 +6,45 @@ Banks are moving from hand-built features to *transaction foundation models*: tr
 
 This project tests that idea at small scale on public data, and asks where it helps and where it doesn't.
 
-> **Status:** experiments done (steps 1–4). **Short answer: pretraining works, but on this data it adds nothing to well-built hand-crafted features — not even with 1% of the labels.**
+> **Short answer.** Self-supervised pretraining clearly works: a fine-tuned pretrained transformer beats the same model trained from scratch at every label budget (+0.029 AmEx with 1% of labels, +0.006 with all). On its own it doesn't beat a well-built XGBoost baseline on this data. Combined with XGBoost it gives the best model at 5% of labels (+0.003, consistent across 3 samples) and with all labels (+0.0013, within noise), with the largest gain for customers with short histories.
 
 ## Results
 
-Test set: 91,783 customers (20%), identical for every model. Metric: the competition's AmEx metric (higher is better).
+### Fine-tuning (step 5, notebook 04)
+
+The transformer is first pretrained without labels, then the whole model is trained on the default label. It's compared with the same transformer trained from scratch, with the XGBoost baseline, and with a blend of XGBoost and the fine-tuned transformer (rank average, weight chosen on validation customers only, never on test).
+
+![Fine-tuning results](reports/finetune.png)
+
+| Labelled customers used | XGBoost (baseline) | Transformer, from scratch | Transformer, pretrained + fine-tuned | Blend: XGBoost + transformer |
+|---|---|---|---|---|
+| 1% (3,213) | **0.7545** | 0.7053 | 0.7341 | 0.7435 |
+| 5% (16,062) | 0.7731 | 0.7565 | 0.7700 | **0.7759** |
+| 100% (321,238) | 0.7908 | 0.7805 | 0.7862 | **0.7921** |
+
+AmEx metric on the test set; 1% and 5% are averages over 3 label samples. With all labels: AUC 0.9615 (XGBoost) / 0.9601 (pretrained transformer) / 0.9619 (blend); average precision 0.8987 / 0.8947 / 0.8996.
+
+Paired bootstrap 95% intervals (1,000 resamples of the test set, first label sample):
+
+| Labels | Comparison | Change in AmEx | 95% interval |
+|---|---|---|---|
+| 1% | from scratch → pretrained | +0.0449 | [+0.0403, +0.0493] |
+| 5% | from scratch → pretrained | +0.0151 | [+0.0113, +0.0180] |
+| 100% | from scratch → pretrained | +0.0057 | [+0.0029, +0.0083] |
+| 5% | XGBoost → blend | +0.0044 | [+0.0022, +0.0062] |
+| 100% | XGBoost → blend | +0.0013 | [-0.0009, +0.0032] |
+| 1% | XGBoost → blend | -0.0095 | [-0.0135, -0.0058] |
+
+**What this shows**
+
+1. **Pretraining pays off, most when labels are scarce.** Averaged over label samples, pretraining adds +0.029 AmEx over training from scratch with 1% of labels, +0.014 with 5% and +0.006 with all labels. Every bootstrap interval is well above zero. Pretraining also makes training far more stable: from-scratch runs at 1% ranged from 0.689 to 0.728 across label samples, pretrained runs from 0.732 to 0.736.
+2. **Fine-tuning beats frozen embeddings.** The fine-tuned transformer reaches 0.786 on its own, against 0.771 for XGBoost on frozen embeddings (notebooks 02–03). But it still trails XGBoost on hand-crafted features by about 0.005.
+3. **The blend helps where the two models disagree.** At 5% of labels the blend beats XGBoost in all 3 label samples (+0.0044, +0.0017, +0.0024). With all labels it gives the best score overall (0.7921), but that gain is within noise. At 1% it hurts: with only ~460 validation customers, the blend weight can't be chosen reliably (it picked 0.65–1.0 on the weaker model).
+4. **Short histories benefit most.** With all labels, the blend improves customers with 1–6 months of statements by +0.008 AmEx (0.652 → 0.661), against +0.003 for customers with the full 13 months. Where hand-crafted summaries have little to work with, the sequence model adds the most.
+
+### Frozen embeddings (steps 3–4, notebooks 02–03)
+
+Before fine-tuning, the pretrained transformer was used only as a frozen feature extractor: its 256-number customer embeddings were given to XGBoost.
 
 ![Score vs number of labels](reports/label_scarcity.png)
 
@@ -21,27 +55,20 @@ Test set: 91,783 customers (20%), identical for every model. Metric: the competi
 | 25% (80,310) | 0.7842 | 0.7839 | 0.7605 | 0.7052 | 0.7832 |
 | 100% (321,238) | 0.7908 | 0.7903 | 0.7706 | 0.7232 | 0.7907 |
 
-1% and 5% are averages over 3 different label samples (spread between samples: about ±0.002). Validation labels for early stopping are cut by the same fraction; the test set is always complete. All numbers, including the bootstrap intervals and history-length breakdown, are in [`reports/ablations_runs.json`](reports/ablations_runs.json).
+- **The embeddings carry real signal.** Pretrained embeddings beat embeddings from an untrained transformer by +0.047 (all labels) to +0.141 (1% of labels), intervals far from zero.
+- **But adding them to the hand-crafted features changes nothing.** Every interval for the change includes zero, except at 1% of labels, where it's slightly worse (-0.0025, [-0.0053, -0.0002]); random embeddings added to the hand-crafted features do no better or worse. Results by history length show the same.
 
-### What the experiments show
-
-**1. The pretraining is real.** Embeddings from the pretrained transformer beat the same transformer with random weights at every label budget, by +0.047 AmEx with all labels and +0.141 with 1% (95% bootstrap intervals [+0.043, +0.052] and [+0.134, +0.148]). The gap grows as labels get scarcer, which is what self-supervised pretraining should do: the model learned useful structure from statements alone, without ever seeing who defaulted. On their own, the pretrained embeddings reach 97% of the baseline's score.
-
-**2. But they add nothing on top of hand-crafted features.** Adding the embeddings to the 1,085 hand-crafted features never improved the score beyond chance at any label budget. Every 95% interval for the change includes zero (for example [-0.0031, +0.0014] with all labels), except at 1% of labels, where adding them made things slightly *worse* (-0.0025, [-0.0053, -0.0002]), likely because 256 extra features overfit when there are only ~3,000 labelled customers. Random embeddings added to the hand-crafted features do no better and no worse, which confirms that XGBoost simply ignores what it doesn't need.
-
-**3. The expected "few labels" advantage did not appear.** The hypothesis was that embeddings would matter most when labels are scarce. The hand-crafted baseline loses 0.036 AmEx going from 100% to 1% of labels; the pretrained embeddings lose 0.044. So the embeddings are not more label-efficient here.
-
-**4. Short histories: no difference either.** Customers with 1–6 months of statements are much harder to score (AmEx about 0.65 vs 0.82 for 13 months), but adding embeddings changes their score by at most ±0.003, in either direction.
+All numbers are in [`reports/ablations_runs.json`](reports/ablations_runs.json) and [`reports/finetune_runs.json`](reports/finetune_runs.json).
 
 ### Why, and what it means
 
-The hand-crafted features (last, mean, std, min, max and trend of every variable over the 13 months) already summarise these short, fixed-length, monthly sequences very well, and the AmEx competition's winning solutions were built on exactly this kind of feature. The transformer learns the same information rather than something new. Published transaction foundation models (nuFormer, PRAGMA) work on raw, individual transactions: thousands of events per customer with merchants, amounts and timing, where hand-crafted summaries lose much more. **Pretraining should pay off when the raw sequence holds information that simple summaries can't capture; 13 pre-aggregated monthly statements don't.**
+The hand-crafted features (last, mean, std, min, max and trend of every variable over the 13 months) already summarise these short, fixed-length monthly sequences very well, and the AmEx competition's top solutions were built on this kind of feature. A frozen transformer learns mostly the same information. Fine-tuning lets the transformer learn what matters for default specifically, and its mistakes differ enough from XGBoost's that combining them helps a little, mostly for customers with short histories, where summaries have least to work with. Published transaction foundation models (nuFormer, PRAGMA) work on raw, individual transactions, thousands of events per customer, where summaries lose much more; **on 13 pre-aggregated monthly statements, pretraining's main benefit is making a neural model data-efficient, not replacing feature engineering.**
 
-Limits: one model size (643k parameters), one pretraining objective (masked features), embeddings used as frozen features rather than fine-tuned, and the unlabelled Kaggle test customers were not added to pretraining.
+Limits: one model size (643k parameters), one pretraining objective, a single run with all labels (bootstrap intervals cover test-set noise, not training randomness), and the unlabelled Kaggle test customers were not added to pretraining.
 
-### Earlier results
+### Setup details
 
-Step 3, all labels, single run: hand-crafted 0.7908 / AUC 0.9615 / AP 0.8987; embeddings only 0.7698; hand-crafted + embeddings 0.7910 (re-running the full pipeline in step 4 gave 0.7903, within GPU run-to-run variation). Pretraining: 4-layer transformer, 643k parameters, 10 epochs over 321k training customers in about 4 minutes on a T4 GPU; held-out reconstruction loss fell from 0.392 to 0.220.
+Pretraining: 4-layer transformer, 643k parameters, 10 epochs over 321k training customers in about 4 minutes on a T4 GPU; held-out reconstruction loss fell from 0.392 to 0.220. Fine-tuning: the same encoder plus a small classification head, encoder learning rate 2e-4, head 1e-3, early stopping on validation AmEx (best epoch 5 of 8 with all labels).
 
 What step 1 showed about the data:
 - 458,913 customers and 5,531,451 statements; 25.9% of customers defaulted.
@@ -57,8 +84,9 @@ What step 1 showed about the data:
 | 2 | Pretrain a small transformer on statement sequences with masked-feature modelling (no labels) | Done |
 | 3 | Extract customer embeddings; compare XGBoost vs. XGBoost + embeddings on the same test customers | Done |
 | 4 | Ablations: less labelled data, shorter histories, pretrained vs. random weights, bootstrap intervals | Done |
-| 5 | Write-up of results and failure cases | Done (above) |
-| Next | Fine-tune the encoder end-to-end; add unlabelled test customers to pretraining | Ideas |
+| 5 | Fine-tune the encoder on default labels; from-scratch control; blend with XGBoost | Done |
+| 6 | Interactive demo | Planned |
+| Ideas | Add the ~925k unlabelled Kaggle test customers to pretraining; larger encoder | — |
 
 ## Data
 
@@ -84,9 +112,10 @@ src/creditfm/
   sequences.py   statements -> fixed 13-month sequences (scaling fitted on train only)
   model.py       transformer encoder, masked-feature pretraining, embedding extraction
   ablations.py   label scarcity, random-weights control, history-length breakdown, paired bootstrap
+  finetune.py    supervised fine-tuning, classification head, validation-chosen blend with XGBoost
 notebooks/       Kaggle notebooks, one per step (built by scripts/build_notebooks.py)
 tests/           tests on synthetic data shaped like the real table
-reports/         result numbers and chart from notebook 03
+reports/         result numbers and charts from notebooks 03 and 04
 ```
 
 ## Running

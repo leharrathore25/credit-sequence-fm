@@ -1,0 +1,32 @@
+{
+  "note": "Notebook 04 (Kaggle, GPU T4 x2, 24.6 min). Test AmEx metric on the same 91,783 test customers. 1% and 5% repeated with 3 label samples (seeds 0-2); 100% single run. Blend = rank average of XGBoost and the fine-tuned pretrained transformer, weight chosen on validation customers only.",
+  "amex_runs": {
+    "1%":   {"XGBoost": [0.7537, 0.7533, 0.7565], "Transformer, from scratch": [0.6893, 0.7279, 0.6988], "Transformer, pretrained": [0.7342, 0.7319, 0.7363], "Blend": [0.7442, 0.7499, 0.7363]},
+    "5%":   {"XGBoost": [0.7736, 0.7739, 0.7718], "Transformer, from scratch": [0.7543, 0.7574, 0.7577], "Transformer, pretrained": [0.7694, 0.7695, 0.7711], "Blend": [0.7780, 0.7756, 0.7742]},
+    "100%": {"XGBoost": [0.7908], "Transformer, from scratch": [0.7805], "Transformer, pretrained": [0.7862], "Blend": [0.7921]}
+  },
+  "blend_weight_on_transformer": {"1%": [0.8, 0.65, 1.0], "5%": [0.35, 0.05, 0.85], "100%": [0.45]},
+  "all_labels_full_metrics": {
+    "XGBoost": {"amex": 0.7908, "auc": 0.9615, "avg_precision": 0.8987},
+    "Transformer, from scratch": {"amex": 0.7805, "auc": 0.9593, "avg_precision": 0.8927, "epochs": 10},
+    "Transformer, pretrained": {"amex": 0.7862, "auc": 0.9601, "avg_precision": 0.8947, "epochs": 8},
+    "Blend": {"amex": 0.7921, "auc": 0.9619, "avg_precision": 0.8996}
+  },
+  "bootstrap_amex_diff_95ci_seed0": [
+    ["1%", "XGBoost", "Transformer, pretrained", -0.0195, -0.0236, -0.0156],
+    ["1%", "Transformer, from scratch", "Transformer, pretrained", 0.0449, 0.0403, 0.0493],
+    ["1%", "XGBoost", "Blend", -0.0095, -0.0135, -0.0058],
+    ["5%", "XGBoost", "Transformer, pretrained", -0.0042, -0.0081, -0.0004],
+    ["5%", "Transformer, from scratch", "Transformer, pretrained", 0.0151, 0.0113, 0.0180],
+    ["5%", "XGBoost", "Blend", 0.0044, 0.0022, 0.0062],
+    ["100%", "XGBoost", "Transformer, pretrained", -0.0047, -0.0082, -0.0020],
+    ["100%", "Transformer, from scratch", "Transformer, pretrained", 0.0057, 0.0029, 0.0083],
+    ["100%", "XGBoost", "Blend", 0.0013, -0.0009, 0.0032]
+  ],
+  "by_history_length_all_labels_amex": {
+    "1-6 months (6,537)":   {"XGBoost": 0.6524, "Transformer, from scratch": 0.6498, "Transformer, pretrained": 0.6471, "Blend": 0.6605},
+    "7-12 months (7,926)":  {"XGBoost": 0.6717, "Transformer, from scratch": 0.6668, "Transformer, pretrained": 0.6665, "Blend": 0.6750},
+    "13 months (77,320)":   {"XGBoost": 0.8150, "Transformer, from scratch": 0.8071, "Transformer, pretrained": 0.8096, "Blend": 0.8180}
+  },
+  "finetune_val_amex_by_epoch_all_labels": [0.774, 0.77937, 0.78041, 0.78024, 0.78257, 0.7819, 0.78017, 0.78192]
+}
