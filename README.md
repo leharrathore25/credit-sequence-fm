@@ -6,6 +6,8 @@ Banks are moving from hand-built features to *transaction foundation models*: tr
 
 This project tests that idea at small scale on public data, and asks where it helps and where it doesn't.
 
+**Interactive demo:** [leharrathore25.github.io/credit-sequence-fm](https://leharrathore25.github.io/credit-sequence-fm/): pick a test customer and see each model's risk score and how the transformer's estimate moves month by month.
+
 > **Short answer.** Self-supervised pretraining clearly works: a fine-tuned pretrained transformer beats the same model trained from scratch at every label budget (+0.029 AmEx with 1% of labels, +0.006 with all). On its own it doesn't beat a well-built XGBoost baseline on this data. Combined with XGBoost it gives the best model at 5% of labels (+0.003, consistent across 3 samples) and with all labels (+0.0013, within noise), with the largest gain for customers with short histories.
 
 ## Results
